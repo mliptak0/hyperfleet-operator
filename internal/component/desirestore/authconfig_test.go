@@ -580,3 +580,16 @@ func TestBindingAuthConfig_RejectsInvalidPartition(t *testing.T) {
 		})
 	}
 }
+
+// A registration named "fleet-scoped" would render over the fleet-scoped AuthConfig.
+func TestBindingAuthConfig_RejectsFleetScopedNameCollision(t *testing.T) {
+	reg := testRegistration()
+	reg.Name = "fleet-scoped"
+	obj, err := desirestore.BindingAuthConfig(reg, testNS, testBaseHost, testKeys)
+	if err == nil || !strings.Contains(err.Error(), "fleet-scoped") {
+		t.Fatalf("BindingAuthConfig error = %v, want a fleet-scoped name collision", err)
+	}
+	if obj != nil {
+		t.Fatal("rendered object must be nil on error")
+	}
+}

@@ -71,6 +71,9 @@ func BindingAuthConfig(
 	if baseHost == "" {
 		return nil, fmt.Errorf("desire-store baseHost must not be empty")
 	}
+	if BindingName(reg.Name) == FleetScopedAuthConfigName {
+		return nil, fmt.Errorf("registration %q would render an AuthConfig named like the fleet-scoped one", reg.Name)
+	}
 	keyRefs, err := authorino.SigningKeyRefs(signingKeys, WristbandAlgorithm)
 	if err != nil {
 		return nil, err

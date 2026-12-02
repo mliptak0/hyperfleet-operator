@@ -170,7 +170,7 @@ AuthConfig per registration record:
 | Property | Value |
 |---|---|
 | API version | `authorino.kuadrant.io/v1beta3` |
-| Name | `desire-store-<registration name>` (`BindingName`) |
+| Name | `desire-store-<registration name>` (`BindingName`); a registration named `fleet-scoped` is an error, since it would collide with the fleet-scoped AuthConfig |
 | Namespace | The `namespace` parameter |
 | Host | `<spec.partition>.<baseHost>`; an empty `baseHost`, or a partition that is not a lowercase DNS label, is an error |
 | Label | `hyperfleet.io/desire-store=binding` |
