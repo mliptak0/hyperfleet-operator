@@ -93,20 +93,24 @@ func stringAt(t *testing.T, obj *unstructured.Unstructured, path ...string) stri
 
 var testKeys = []authorino.SigningKeyRef{{Name: "signing-key-a", Algorithm: desirestore.WristbandAlgorithm}}
 
+type renderFunc func(baseHost string, keys []authorino.SigningKeyRef) (*unstructured.Unstructured, error)
+
+// renderers lists both builders so a check that must hold for each runs over one table.
+var renderers = map[string]renderFunc{
+	"binding": func(baseHost string, keys []authorino.SigningKeyRef) (*unstructured.Unstructured, error) {
+		return desirestore.BindingAuthConfig(testRegistration(), testNS, baseHost, keys)
+	},
+	"fleet-scoped": func(baseHost string, keys []authorino.SigningKeyRef) (*unstructured.Unstructured, error) {
+		return desirestore.FleetScopedAuthConfig(testNS, baseHost, []string{"hub-agent"}, keys)
+	},
+}
+
 func TestAuthConfig_StrictDecodeAndSigningKeys(t *testing.T) {
 	overlap := []authorino.SigningKeyRef{
 		{Name: "signing-key-new", Algorithm: "ES256"},
 		{Name: "signing-key-old", Algorithm: "ES256"},
 	}
-	render := map[string]func(keys []authorino.SigningKeyRef) (*unstructured.Unstructured, error){
-		"binding": func(keys []authorino.SigningKeyRef) (*unstructured.Unstructured, error) {
-			return desirestore.BindingAuthConfig(testRegistration(), testNS, testBaseHost, keys)
-		},
-		"fleet-scoped": func(keys []authorino.SigningKeyRef) (*unstructured.Unstructured, error) {
-			return desirestore.FleetScopedAuthConfig(testNS, testBaseHost, nil, keys)
-		},
-	}
-	for name, fn := range render {
+	for name, render := range renderers {
 		for _, tc := range []struct {
 			name string
 			keys []authorino.SigningKeyRef
@@ -115,7 +119,7 @@ func TestAuthConfig_StrictDecodeAndSigningKeys(t *testing.T) {
 			{"overlap keeps order", overlap},
 		} {
 			t.Run(name+"/"+tc.name, func(t *testing.T) {
-				obj, err := fn(tc.keys)
+				obj, err := render(testBaseHost, tc.keys)
 				if err != nil {
 					t.Fatalf("render: %v", err)
 				}
@@ -145,27 +149,25 @@ func TestAuthConfig_StrictDecodeAndSigningKeys(t *testing.T) {
 }
 
 func TestAuthConfig_RejectsInvalidSigningKeys(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		keys []authorino.SigningKeyRef
-		want string
-	}{
-		{"none", nil, "at least one"},
-		{"empty name", []authorino.SigningKeyRef{{Algorithm: "ES256"}}, "empty name"},
-		{"wrong algorithm", []authorino.SigningKeyRef{{Name: "k", Algorithm: "RS256"}}, "algorithm"},
-		{"duplicate name", []authorino.SigningKeyRef{{Name: "a", Algorithm: "ES256"}, {Name: "a", Algorithm: "ES256"}}, "listed twice"},
-		{"valid key followed by a bad one", []authorino.SigningKeyRef{{Name: "a", Algorithm: "ES256"}, {Name: "b"}}, "algorithm"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := desirestore.BindingAuthConfig(testRegistration(), testNS, testBaseHost, tc.keys)
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("BindingAuthConfig error = %v, want it to mention %q", err, tc.want)
-			}
-			_, err = desirestore.FleetScopedAuthConfig(testNS, testBaseHost, nil, tc.keys)
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("FleetScopedAuthConfig error = %v, want it to mention %q", err, tc.want)
-			}
-		})
+	for name, render := range renderers {
+		for _, tc := range []struct {
+			name string
+			keys []authorino.SigningKeyRef
+			want string
+		}{
+			{"none", nil, "at least one"},
+			{"empty name", []authorino.SigningKeyRef{{Algorithm: "ES256"}}, "empty name"},
+			{"wrong algorithm", []authorino.SigningKeyRef{{Name: "k", Algorithm: "RS256"}}, "algorithm"},
+			{"duplicate name", []authorino.SigningKeyRef{{Name: "a", Algorithm: "ES256"}, {Name: "a", Algorithm: "ES256"}}, "listed twice"},
+			{"valid key followed by a bad one", []authorino.SigningKeyRef{{Name: "a", Algorithm: "ES256"}, {Name: "b"}}, "algorithm"},
+		} {
+			t.Run(name+"/"+tc.name, func(t *testing.T) {
+				_, err := render(testBaseHost, tc.keys)
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("%s error = %v, want it to mention %q", name, err, tc.want)
+				}
+			})
+		}
 	}
 }
 
@@ -394,39 +396,23 @@ func extractSubjectPattern(t *testing.T, obj *unstructured.Unstructured) string 
 	return m["value"].(string)
 }
 
-func TestBindingAuthConfig_Deterministic(t *testing.T) {
-	reg := testRegistration()
-	first, err := desirestore.BindingAuthConfig(reg, testNS, testBaseHost, testKeys)
-	if err != nil {
-		t.Fatalf("BindingAuthConfig: %v", err)
-	}
-	for range 5 {
-		got, err := desirestore.BindingAuthConfig(reg, testNS, testBaseHost, testKeys)
-		if err != nil {
-			t.Fatalf("BindingAuthConfig: %v", err)
-		}
-		if !reflect.DeepEqual(got.Object, first.Object) {
-			t.Fatal("rendering same binding twice produced different objects")
-		}
-		if got.GetName() != first.GetName() || got.GetNamespace() != first.GetNamespace() {
-			t.Fatal("metadata mismatch on re-render")
-		}
-	}
-}
-
-func TestFleetScopedAuthConfig_Deterministic(t *testing.T) {
-	first, err := desirestore.FleetScopedAuthConfig(testNS, testBaseHost, []string{"hub-agent"}, testKeys)
-	if err != nil {
-		t.Fatalf("FleetScopedAuthConfig: %v", err)
-	}
-	for range 5 {
-		got, err := desirestore.FleetScopedAuthConfig(testNS, testBaseHost, []string{"hub-agent"}, testKeys)
-		if err != nil {
-			t.Fatalf("FleetScopedAuthConfig: %v", err)
-		}
-		if !reflect.DeepEqual(got.Object, first.Object) {
-			t.Fatal("rendering same fleet AuthConfig twice produced different objects")
-		}
+func TestAuthConfig_Deterministic(t *testing.T) {
+	for name, render := range renderers {
+		t.Run(name, func(t *testing.T) {
+			first, err := render(testBaseHost, testKeys)
+			if err != nil {
+				t.Fatalf("render: %v", err)
+			}
+			for range 5 {
+				got, err := render(testBaseHost, testKeys)
+				if err != nil {
+					t.Fatalf("render: %v", err)
+				}
+				if !reflect.DeepEqual(got.Object, first.Object) {
+					t.Fatal("rendering twice produced different objects")
+				}
+			}
+		})
 	}
 }
 
@@ -467,24 +453,17 @@ func TestBindingName(t *testing.T) {
 	}
 }
 
-func TestBindingAuthConfig_RequiresBaseHost(t *testing.T) {
-	reg := testRegistration()
-	_, err := desirestore.BindingAuthConfig(reg, testNS, "", testKeys)
-	if err == nil {
-		t.Fatal("expected error for empty baseHost, got nil")
-	}
-	if !strings.Contains(err.Error(), "baseHost") {
-		t.Fatalf("error %q does not mention baseHost", err.Error())
-	}
-}
-
-func TestFleetScopedAuthConfig_RequiresBaseHost(t *testing.T) {
-	_, err := desirestore.FleetScopedAuthConfig(testNS, "", nil, testKeys)
-	if err == nil {
-		t.Fatal("expected error for empty baseHost, got nil")
-	}
-	if !strings.Contains(err.Error(), "baseHost") {
-		t.Fatalf("error %q does not mention baseHost", err.Error())
+func TestAuthConfig_RequiresBaseHost(t *testing.T) {
+	for name, render := range renderers {
+		t.Run(name, func(t *testing.T) {
+			obj, err := render("", testKeys)
+			if err == nil || !strings.Contains(err.Error(), "baseHost") {
+				t.Fatalf("render error = %v, want it to mention baseHost", err)
+			}
+			if obj != nil {
+				t.Fatal("rendered object must be nil on error")
+			}
+		})
 	}
 }
 
