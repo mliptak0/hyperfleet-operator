@@ -39,10 +39,13 @@ var partitionPattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`
 const (
 	// partitionPathShape fails closed on any path that is not exactly a Desire
 	// Store route, so the partition extracted below can only come from the
-	// route's own /partitions/{partition} segment: no other prefix, dot
-	// segment or percent-encoding.
+	// route's own /partitions/{partition} segment: no other prefix, and no
+	// segment that starts with a dot or a percent sign, which blocks dot
+	// segments such as %2e%2e. A "%" later in a segment is allowed: clients may
+	// percent-encode an id or query value, and an encoded slash stays inside one
+	// segment, so it cannot change the partition.
 	partitionPathShape = "request.path.matches('^/api/hyperfleet/desire-store/v1/partitions/" +
-		"[a-z0-9]([-a-z0-9]*[a-z0-9])?(/[^.%/][^/]*)*/?$')"
+		"[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(/[^.%/][^/]*)*/?$')"
 	pathPartition = "request.path.split('/partitions/')[1].split('/')[0]"
 )
 

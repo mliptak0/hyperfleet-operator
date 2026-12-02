@@ -198,12 +198,15 @@ the same kind of wristband.
 ### Partition path
 
 Both AuthConfigs fail closed unless the request path matches
-`^/api/hyperfleet/desire-store/v1/partitions/<DNS-label>(/<segment>)*/?$`,
-where a segment after the partition cannot start with `.` or contain `%`. The
-partition is then extracted from the first `/partitions/` segment, so a path
-with another prefix, a dot segment, or percent-encoding is denied rather than
-yielding a wrong partition. The pattern is the one the Desire Store gateway in
-`hyperfleet-infra` already enforces.
+`^/api/hyperfleet/desire-store/v1/partitions/<DNS-label>(/<segment>)*/?$`, where
+the partition is at most 63 characters and a segment after it cannot start with
+`.` or `%`. The partition is then extracted from the first `/partitions/`
+segment, so a path with another prefix or a dot segment, including an encoded
+one such as `%2e%2e`, is denied rather than yielding a wrong partition. A `%`
+later in a segment is allowed because clients may percent-encode an id or a
+query value, and an encoded slash stays inside one segment, so it cannot change
+the partition. Apart from the 63-character cap, the pattern is the one the
+Desire Store gateway in `hyperfleet-infra` already enforces.
 
 ### Wristband signing keys
 
