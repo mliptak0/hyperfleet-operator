@@ -27,6 +27,7 @@ import (
 
 	authorinov1beta3 "github.com/kuadrant/authorino/api/v1beta3"
 	authorinocel "github.com/kuadrant/authorino/pkg/expressions/cel"
+	"github.com/onsi/gomega"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -219,6 +220,21 @@ func TestBindingAuthConfig_Content(t *testing.T) {
 	if len(audiences) != 1 || audiences[0] != reg.Spec.Audience {
 		t.Fatalf("jwt.audiences = %v, want [%s]", audiences, reg.Spec.Audience)
 	}
+
+	// Authorization: the exact subject, the route shape, the registration's
+	// partition and the token lifetime. The predicates need a token or a path to
+	// evaluate, so compare the rendered strings; TestAuthConfig_PartitionPath
+	// evaluates the path ones. Authorino ANDs the patterns, so their order is
+	// not significant.
+	wantPatterns := []any{
+		map[string]any{"selector": "auth.identity.sub", "operator": "eq", "value": reg.Spec.Subject},
+		map[string]any{"predicate": "request.path.matches('^/api/hyperfleet/desire-store/v1/partitions/" +
+			"[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(/[^.%/][^/]*)*/?$')"},
+		map[string]any{"predicate": "request.path.split('/partitions/')[1].split('/')[0] == '" + reg.Spec.Partition + "'"},
+		map[string]any{"predicate": "auth.identity.exp - auth.identity.iat <= 3600"},
+	}
+	gotPatterns := fieldAt(t, obj, "spec", "authorization", reg.Name+"-binding", "patternMatching", "patterns")
+	gomega.NewWithT(t).Expect(gotPatterns).To(gomega.ConsistOf(wantPatterns...))
 
 	// Wristband custom claims.
 	claims := fieldAt(t, obj, "spec", "response", "success", "headers", "x-wristband", "wristband", "customClaims").(map[string]any)
