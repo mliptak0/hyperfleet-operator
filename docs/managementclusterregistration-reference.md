@@ -153,14 +153,94 @@ the CRD and role install from the bundle, cluster-bound `admin`/`edit` users can
 administer records, `view` users can read but not write, remote identities
 without those grants cannot self-register, and records survive routine uninstall.
 
+## Desire Store AuthConfig rendering
+
+[HYPERFLEET-1831](https://redhat.atlassian.net/browse/HYPERFLEET-1831) provides
+pure renderers for the Authorino `AuthConfig`s that will enforce Desire Store
+access. They live in `internal/component/desirestore`, build
+`*unstructured.Unstructured` objects without any cluster I/O, and share their
+rule and wristband helpers with the gateway AuthConfig through
+`internal/authorino`. Nothing in the operator calls them yet.
+
+### Binding AuthConfig
+
+`BindingAuthConfig(reg, namespace, baseHost, signingKeys)` renders one
+AuthConfig per registration record:
+
+| Property | Value |
+|---|---|
+| API version | `authorino.kuadrant.io/v1beta3` |
+| Name | `desire-store-<registration name>` (`BindingName`) |
+| Namespace | The `namespace` parameter |
+| Host | `<spec.partition>.<baseHost>`; an empty `baseHost`, or a partition that is not a lowercase DNS label, is an error |
+| Label | `hyperfleet.io/desire-store=binding` |
+
+Its single authentication block, `<registration name>-applier`, validates the
+bound remote Applier's JWT against the registration's issuer URL and
+audience. Its authorization block requires the exact
+`spec.subject`, a request path of the Desire Store route shape (see
+[Partition path](#partition-path)) whose partition equals the registration's
+partition, and a token lifetime of at most one hour. Its response mints a
+wristband in the `x-wristband` response header.
+
+### Fleet-scoped AuthConfig
+
+`FleetScopedAuthConfig(namespace, baseHost, allowedSubjects, signingKeys)`
+renders the Hub-side AuthConfig, named `desire-store-fleet-scoped` and labeled
+`hyperfleet.io/desire-store=fleet-scoped`, for the base host itself. It
+authenticates Hub callers with a Kubernetes TokenReview (audience
+`hyperfleet-desire-store`) and admits only the subjects in `allowedSubjects`,
+matched as `system:serviceaccount:<namespace>:<name>`; an empty list matches no
+caller. Requests must have the Desire Store route shape, and the partition
+in the path becomes the wristband's `hf_partition` claim. Its response mints
+the same kind of wristband.
+
+### Partition path
+
+Both AuthConfigs fail closed unless the request path matches
+`^/api/hyperfleet/desire-store/v1/partitions/<DNS-label>(/<segment>)*/?$`,
+where a segment after the partition cannot start with `.` or contain `%`. The
+partition is then extracted from the first `/partitions/` segment, so a path
+with another prefix, a dot segment, or percent-encoding is denied rather than
+yielding a wrong partition. The pattern is the one the Desire Store gateway in
+`hyperfleet-infra` already enforces.
+
+### Wristband signing keys
+
+Both renderers, and the gateway's `AuthConfig`, take the wristband signing keys
+as a parameter: an ordered `[]authorino.SigningKeyRef` of Secret name and
+algorithm. Authorino signs with the first ref and publishes every ref in the
+issuer's JWKS, so a caller can list the outgoing key after the incoming one
+while consumers catch up. The renderers only list the refs; provisioning,
+rotating and deleting the key Secrets is the caller's concern and is not
+implemented here.
+
+A render fails when the list is empty, a name is empty or repeated, or an algorithm is not
+the one the target API verifies: `ES256` for the Desire Store
+(`desirestore.WristbandAlgorithm`, an ECDSA P-256 key in SEC1 PEM) and `RS256`
+for the gateway (`gateway.WristbandAlgorithm`, an RSA key). Both mint wristbands
+valid for 300 seconds. The Desire Store issuer is derived from the render
+namespace (`WristbandIssuer`).
+
+The wristband is delivered only as the raw JWT in the `x-wristband` request
+header, which is the Desire Store API's sole credential; it is not also emitted
+as `ext_authz` dynamic metadata. Its issuer is
+`https://authorino-ds-authorino-oidc.<namespace>.svc:8083/<namespace>/desire-store-fleet-scoped/x-wristband`,
+served by the Authorino instance dedicated to Desire Store AuthConfigs
+(`desirestore.AuthorinoName`) and shared by every Desire Store AuthConfig. The
+Desire Store gateway itself must not rewrite `Authorization` from metadata and
+must strip it after authorization; that is gateway work,
+[HYPERFLEET-1829](https://redhat.atlassian.net/browse/HYPERFLEET-1829).
+
 ## Implementation boundary
 
-This change provides the API, declarative admission validation and administrative
-RBAC for [HYPERFLEET-1830](https://redhat.atlassian.net/browse/HYPERFLEET-1830).
-Creating a record does not yet enable Desire Store access, and deleting one
-does not yet revoke an AuthConfig: rendering, replacement and removal of those
-policies belong to
-[HYPERFLEET-1831](https://redhat.atlassian.net/browse/HYPERFLEET-1831).
-Cross-record issuer/partition uniqueness and overlapping signing-key rejection belong to
+[HYPERFLEET-1830](https://redhat.atlassian.net/browse/HYPERFLEET-1830) delivered
+the API, declarative admission validation and administrative RBAC.
+[HYPERFLEET-1831](https://redhat.atlassian.net/browse/HYPERFLEET-1831) added the
+pure Desire Store AuthConfig renderers described above, but no controller
+applies them yet and no code provisions or rotates the signing keys they list.
+Creating a record therefore still does not enable Desire Store access, and
+deleting one revokes nothing. Cross-record issuer/partition uniqueness and
+overlapping signing-key rejection belong to
 [HYPERFLEET-1832](https://redhat.atlassian.net/browse/HYPERFLEET-1832), not this
 CRD's single-object validation. No binding-readiness status is invented here.
