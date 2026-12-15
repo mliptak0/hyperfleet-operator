@@ -98,10 +98,23 @@ func TestRenderDatabaseIsolation(t *testing.T) {
 		if container.name == serveCommand {
 			actual = serve
 		}
-		for _, variable := range actual.Env {
-			if variable.ValueFrom != nil {
-				g.Expect(variable.ValueFrom.SecretKeyRef.Name).To(Equal(container.secret))
-			}
+		envByName := make(map[string]corev1.EnvVar, len(actual.Env))
+		for _, e := range actual.Env {
+			envByName[e.Name] = e
+		}
+		for _, pair := range [][2]string{
+			{dbHostEnv, dbHostKey},
+			{dbPortEnv, dbPortKey},
+			{dbNameEnv, dbNameKey},
+			{dbUsernameEnv, dbUserKey},
+			{dbPasswordEnv, dbPasswordKey},
+		} {
+			e, ok := envByName[pair[0]]
+			g.Expect(ok).To(BeTrue(), "missing env %s in %s", pair[0], container.name)
+			g.Expect(e.ValueFrom).NotTo(BeNil())
+			g.Expect(e.ValueFrom.SecretKeyRef).NotTo(BeNil())
+			g.Expect(e.ValueFrom.SecretKeyRef.Name).To(Equal(container.secret))
+			g.Expect(e.ValueFrom.SecretKeyRef.Key).To(Equal(pair[1]))
 		}
 		g.Expect(actual.VolumeMounts[0].Name).To(Equal(container.volume))
 		g.Expect(actual.VolumeMounts[0].ReadOnly).To(BeTrue())
