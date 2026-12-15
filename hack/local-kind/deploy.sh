@@ -17,6 +17,9 @@ cp -R "$root/config" "$dir/config"
 
 image_id="$("$tool" image inspect --format '{{.Id}}' "$image")"
 export RELATED_IMAGE_HYPERFLEET_OPERATOR="$image"
+: "${RELATED_IMAGE_HYPERFLEET_API:?RELATED_IMAGE_HYPERFLEET_API is required}"
+: "${RELATED_IMAGE_HYPERFLEET_SENTINEL:?RELATED_IMAGE_HYPERFLEET_SENTINEL is required}"
+export RELATED_IMAGE_HYPERFLEET_DESIRE_STORE="${RELATED_IMAGE_HYPERFLEET_DESIRE_STORE:-}"
 cat > "$dir/kustomization.yaml" <<EOF
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
@@ -38,4 +41,4 @@ patches:
       value: "${image_id}"
 EOF
 go tool -modfile="$root/tools/go.mod" kustomize build --load-restrictor LoadRestrictionsNone "$dir" |
-  envsubst | "$kubectl" --context "$context" apply -f -
+  envsubst '${RELATED_IMAGE_HYPERFLEET_OPERATOR} ${RELATED_IMAGE_HYPERFLEET_API} ${RELATED_IMAGE_HYPERFLEET_SENTINEL} ${RELATED_IMAGE_HYPERFLEET_DESIRE_STORE}' | "$kubectl" --context "$context" apply -f -
