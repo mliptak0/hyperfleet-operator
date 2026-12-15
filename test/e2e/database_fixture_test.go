@@ -94,6 +94,34 @@ GRANT USAGE, CREATE ON SCHEMA public TO hyperfleet_api;
 	output, err = connect("desire_store")
 	ExpectWithOffset(1, err).NotTo(HaveOccurred())
 	ExpectWithOffset(1, strings.TrimSpace(output)).To(Equal("desire_store_app"))
+
+	// Verify ALTER DEFAULT PRIVILEGES grants DML on future tables.
+	psqlAs := func(user, password, sql string) (string, error) {
+		cmd := exec.Command("kubectl", "exec", "-i", "deployment/"+postgresOperandName, "-n", namespace, "-c", "postgresql",
+			"--", "sh", "-s")
+		cmd.Stdin = strings.NewReader("PGPASSWORD=" + password + " PGSSLMODE=require psql -h 127.0.0.1 -U " + user +
+			" -d desire_store -v ON_ERROR_STOP=1 -Atc '" + sql + "'\n")
+		return utils.Run(cmd)
+	}
+	_, err = psqlAs("desire_store_migrate", "desire_store_migrate", "CREATE TABLE desire_store.e2e_priv_probe(id int)")
+	ExpectWithOffset(1, err).NotTo(HaveOccurred())
+	_, err = psqlAs("desire_store_migrate", "desire_store_migrate", "INSERT INTO desire_store.e2e_priv_probe(id) VALUES (1)")
+	ExpectWithOffset(1, err).NotTo(HaveOccurred())
+	output, err = psqlAs("desire_store_app", "desire_store_app", "SELECT * FROM desire_store.e2e_priv_probe")
+	ExpectWithOffset(1, err).NotTo(HaveOccurred())
+	ExpectWithOffset(1, strings.TrimSpace(output)).To(Equal("1"))
+	_, err = psqlAs("desire_store_app", "desire_store_app", "INSERT INTO desire_store.e2e_priv_probe(id) VALUES (2)")
+	ExpectWithOffset(1, err).NotTo(HaveOccurred())
+	_, err = psqlAs("desire_store_app", "desire_store_app", "UPDATE desire_store.e2e_priv_probe SET id = 3 WHERE id = 2")
+	ExpectWithOffset(1, err).NotTo(HaveOccurred())
+	_, err = psqlAs("desire_store_app", "desire_store_app", "DELETE FROM desire_store.e2e_priv_probe WHERE id = 3")
+	ExpectWithOffset(1, err).NotTo(HaveOccurred())
+	output, err = psqlAs("desire_store_app", "desire_store_app", "CREATE TABLE desire_store.e2e_priv_probe_denied(id int)")
+	ExpectWithOffset(1, err).To(HaveOccurred())
+	ExpectWithOffset(1, output).To(ContainSubstring("permission denied"))
+	_, err = psqlAs("desire_store_migrate", "desire_store_migrate", "DROP TABLE desire_store.e2e_priv_probe")
+	ExpectWithOffset(1, err).NotTo(HaveOccurred())
+
 	output, err = connect("hyperfleet")
 	ExpectWithOffset(1, err).To(HaveOccurred())
 	ExpectWithOffset(1, output).To(ContainSubstring("permission denied for database"))
