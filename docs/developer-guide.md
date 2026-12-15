@@ -236,9 +236,6 @@ make local-kind-apply-cr LOCAL_KIND_CLUSTER=my-dev
 
 ### E2E - Kind
 
-For focused admission-policy checks, see the
-[registration uniqueness runbook](kind-test-registration-policy.md).
-
 ```sh
 make test-e2e-kind KIND_CLUSTER=hyperfleet-operator-dev
 ```
