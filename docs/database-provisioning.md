@@ -69,8 +69,9 @@ The Desire Store database name must be `desire_store`; its two users and passwor
 must be distinct. Never commit these files.
 
 ```bash
+NAMESPACE=hyperfleet-system # set to the operator installation namespace
 for role in hyperfleet-db desire-store-db-migrate desire-store-db-app; do
-  kubectl -n hyperfleet-system create secret generic "$role" \
+  kubectl -n "$NAMESPACE" create secret generic "$role" \
     --from-file=db.host="$role/host" --from-file=db.port="$role/port" \
     --from-file=db.name="$role/name" --from-file=db.user="$role/user" \
     --from-file=db.password="$role/password" --from-file=ca.crt="$role/ca.crt"
