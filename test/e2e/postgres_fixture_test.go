@@ -41,14 +41,15 @@ import (
 )
 
 type postgresFixture struct {
-	client        kubernetes.Interface
-	namespace     string
-	serviceUID    types.UID
-	deploymentUID types.UID
-	tlsUID        types.UID
-	databaseUID   types.UID
-	policyUID     types.UID
-	canaryUID     types.UID
+	client           kubernetes.Interface
+	namespace        string
+	serviceUID       types.UID
+	deploymentUID    types.UID
+	tlsUID           types.UID
+	databaseUID      types.UID
+	policyUID        types.UID
+	canaryUID        types.UID
+	canaryAllowedUID types.UID
 }
 
 func newPostgresFixture(namespace string) (*postgresFixture, error) {
@@ -178,6 +179,13 @@ func (f *postgresFixture) cleanup(ctx context.Context) error {
 		},
 		func(ctx context.Context, _ string, opts metav1.GetOptions) (metav1.Object, error) {
 			return pods.Get(ctx, "e2e-postgres-canary", opts)
+		}))
+	errs = append(errs, deleteAndWait("pod/e2e-postgres-canary-allowed", f.canaryAllowedUID,
+		func(ctx context.Context, _ string, opts metav1.DeleteOptions) error {
+			return pods.Delete(ctx, "e2e-postgres-canary-allowed", opts)
+		},
+		func(ctx context.Context, _ string, opts metav1.GetOptions) (metav1.Object, error) {
+			return pods.Get(ctx, "e2e-postgres-canary-allowed", opts)
 		}))
 	deployments := f.client.AppsV1().Deployments(f.namespace)
 	deploymentErr := deleteAndWait("deployment/"+postgresOperandName, f.deploymentUID,

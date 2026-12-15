@@ -615,7 +615,25 @@ var _ = Describe("hyperfleet-operator", Ordered, func() {
 			}
 			Expect(err).NotTo(HaveOccurred())
 			Expect(strings.TrimSpace(uid)).NotTo(BeEmpty())
+			allowedCanary := `{"metadata":{"labels":{"app.kubernetes.io/name":"desire-store"}},"spec":` +
+				`{"securityContext":{"runAsNonRoot":true,` + canaryUID +
+				`"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"canary",` +
+				`"image":"docker.io/library/busybox:1.36","command":["sleep","3600"],` +
+				`"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}`
+			cmd = exec.Command("kubectl", "run", "e2e-postgres-canary-allowed", "-n", namespace,
+				"--image=docker.io/library/busybox:1.36", "--restart=Never", "--overrides="+allowedCanary,
+				"-o", `jsonpath={.metadata.uid}`)
+			uid, err = utils.Run(cmd)
+			if err == nil {
+				postgres.canaryAllowedUID = types.UID(strings.TrimSpace(uid))
+			}
+			Expect(err).NotTo(HaveOccurred())
+			Expect(strings.TrimSpace(uid)).NotTo(BeEmpty())
 			cmd = exec.Command("kubectl", "wait", "--for=condition=Ready", "pod/e2e-postgres-canary",
+				"-n", namespace, "--timeout=2m")
+			_, err = utils.Run(cmd)
+			Expect(err).NotTo(HaveOccurred())
+			cmd = exec.Command("kubectl", "wait", "--for=condition=Ready", "pod/e2e-postgres-canary-allowed",
 				"-n", namespace, "--timeout=2m")
 			_, err = utils.Run(cmd)
 			Expect(err).NotTo(HaveOccurred())
@@ -625,7 +643,14 @@ var _ = Describe("hyperfleet-operator", Ordered, func() {
 					"sh", postgresOperandName))
 				return strings.TrimSpace(out), err
 			}
+			connectAllowed := func() (string, error) {
+				out, err := utils.Run(exec.Command("kubectl", "exec", "e2e-postgres-canary-allowed", "-n", namespace,
+					"--", "sh", "-c", `if nc -z -w 3 "$1" 5432 2>/dev/null; then echo reachable; else echo blocked; fi`,
+					"sh", postgresOperandName))
+				return strings.TrimSpace(out), err
+			}
 			Eventually(connect).Should(Equal("reachable"))
+			Eventually(connectAllowed).Should(Equal("reachable"))
 			cmd = exec.Command("kubectl", "create", "-f", "test/e2e/postgres-network-policy.yaml", "-n", namespace,
 				"-o", `jsonpath={.metadata.uid}`)
 			uid, err = utils.Run(cmd)
@@ -636,6 +661,8 @@ var _ = Describe("hyperfleet-operator", Ordered, func() {
 			Expect(strings.TrimSpace(uid)).NotTo(BeEmpty())
 			Eventually(connect).Should(Equal("blocked"))
 			Consistently(connect, 10*time.Second, 4*time.Second).Should(Equal("blocked"))
+			Eventually(connectAllowed).Should(Equal("reachable"))
+			Consistently(connectAllowed, 4*time.Second, 1*time.Second).Should(Equal("reachable"))
 		})
 	})
 
