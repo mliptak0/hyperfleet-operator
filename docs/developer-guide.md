@@ -214,8 +214,7 @@ the same resources.
 
 By default the operator image is built every time, so the cluster runs your
 checkout. The operand images (API and Sentinel) come from their published
-`:latest` tags (`RELATED_IMAGE_HYPERFLEET_*` in the Makefile). They are
-published for amd64 only, so on an arm64 host they run under emulation.
+`:latest` tags (`RELATED_IMAGE_HYPERFLEET_*` in the Makefile).
 
 Desire Store is not deployed until HYPERFLEET-1967 provides its gateway and
 ingress boundary. Its required CR reference names do not affect readiness.
