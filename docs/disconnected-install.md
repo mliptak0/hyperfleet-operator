@@ -203,10 +203,9 @@ lists each object with its name, keys and an example. Create those needed by
 active components in `hyperfleet-system` before the HyperFleetConfig. This guide
 covers only what differs in a disconnected cluster:
 
-- **Database.** Provision the API database and its Secret as described in
-  [database provisioning](database-provisioning.md). Desire Store deployment
-  and its database and JWKS dependencies are deferred until HYPERFLEET-1967
-  and HYPERFLEET-1828.
+- **Database.** Provision the API and Desire Store databases and their Secrets as described in
+  [database provisioning](database-provisioning.md). Desire Store wiring landed in HYPERFLEET-1828;
+  its deployment and JWKS boundary are deferred until HYPERFLEET-1967.
 - **Broker.** The operator uses RabbitMQ unless its Deployment sets
   `BROKER_TYPE=googlepubsub`. RabbitMQ needs a broker reachable from the
   Sentinel pods and the Secret `hyperfleet-broker-credentials`, with key
