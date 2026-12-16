@@ -31,6 +31,7 @@ passwords and protect the terminal and SQL session. `\prompt` avoids putting
 passwords in shell arguments; do not save session output containing credentials.
 Provision the existing `hyperfleet` database and its non-superuser API login role
 separately. Supply that role below so revoking PUBLIC access preserves API access.
+Canonical SQL: `hack/database/desire-store-provision.sql` (used by kind setup and tests).
 
 ```sql
 \prompt 'API role: ' api_role

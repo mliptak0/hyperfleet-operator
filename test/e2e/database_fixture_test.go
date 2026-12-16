@@ -43,35 +43,52 @@ func (f *postgresFixture) createTLSFixture(dns []string) []byte {
 }
 
 func provisionDesireStore() {
-	// The API role is neither superuser nor database owner, so PUBLIC revocation
-	// exercises the documented grants rather than PostgreSQL's owner bypass.
-	cmd := exec.Command("kubectl", "exec", "-i", "deployment/"+postgresOperandName, "-n", namespace, "-c", "postgresql",
+	createHyperfleetAPIRole()
+	provisionSQL := loadDesireStoreProvisionSQL()
+	execPsql("postgres", "hyperfleet", provisionSQL)
+
+	verifyDesireStoreCatalogPrivileges()
+	verifyDesireStoreDefaultPrivileges()
+	verifyDatabaseIsolation()
+}
+
+func createHyperfleetAPIRole() {
+	// hyperfleet_api is not owner/superuser, so PUBLIC revocation is exercised
+	// via documented grants, not owner bypass.
+	cmd := exec.Command("kubectl", "exec", "-i",
+		"deployment/"+postgresOperandName, "-n", namespace, "-c", "postgresql",
 		"--", "psql", "-v", "ON_ERROR_STOP=1", "-U", "hyperfleet", "-d", "hyperfleet")
-	cmd.Stdin = strings.NewReader(`CREATE ROLE hyperfleet_api LOGIN PASSWORD 'hyperfleet_api'
-NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
+	cmd.Stdin = strings.NewReader(`
+CREATE ROLE hyperfleet_api LOGIN PASSWORD 'hyperfleet_api'
+  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
 GRANT USAGE, CREATE ON SCHEMA public TO hyperfleet_api;
 `)
 	_, err := utils.Run(cmd)
 	ExpectWithOffset(1, err).NotTo(HaveOccurred())
+}
+
+func loadDesireStoreProvisionSQL() string {
 	dir, err := utils.GetProjectDir()
 	ExpectWithOffset(1, err).NotTo(HaveOccurred())
-	doc, err := os.ReadFile(filepath.Join(dir, "docs/database-provisioning.md"))
-	ExpectWithOffset(1, err).NotTo(HaveOccurred())
-	_, sql, ok := strings.Cut(string(doc), "```sql\n")
-	ExpectWithOffset(1, ok).To(BeTrue())
-	sql, _, ok = strings.Cut(sql, "\n```")
-	ExpectWithOffset(1, ok).To(BeTrue())
-	sql = strings.ReplaceAll(sql, `\prompt 'API role: ' api_role`, `\set api_role 'hyperfleet_api'`)
-	sql = strings.ReplaceAll(sql, `\prompt 'Migration password: ' migrate_password`,
-		`\set migrate_password 'desire_store_migrate'`)
-	sql = strings.ReplaceAll(sql, `\prompt 'Runtime password: ' app_password`, `\set app_password 'desire_store_app'`)
-	cmd = exec.Command("kubectl", "exec", "-i", "deployment/"+postgresOperandName, "-n", namespace, "-c", "postgresql",
-		"--", "psql", "-v", "ON_ERROR_STOP=1", "-U", "hyperfleet", "-d", "postgres")
-	cmd.Stdin = strings.NewReader(sql + "\n")
-	_, err = utils.Run(cmd)
-	ExpectWithOffset(1, err).NotTo(HaveOccurred())
 
-	cmd = exec.Command("kubectl", "exec", "deployment/"+postgresOperandName, "-n", namespace, "-c", "postgresql",
+	path := filepath.Join(dir, "hack/database/desire-store-provision.sql")
+	sqlBytes, err := os.ReadFile(path)
+	ExpectWithOffset(1, err).NotTo(HaveOccurred())
+	return string(sqlBytes)
+}
+
+func execPsql(database, user, sql string) {
+	cmd := exec.Command("kubectl", "exec", "-i",
+		"deployment/"+postgresOperandName, "-n", namespace, "-c", "postgresql",
+		"--", "psql", "-v", "ON_ERROR_STOP=1", "-U", user, "-d", database)
+	cmd.Stdin = strings.NewReader(sql + "\n")
+	_, err := utils.Run(cmd)
+	ExpectWithOffset(1, err).NotTo(HaveOccurred())
+}
+
+func verifyDesireStoreCatalogPrivileges() {
+	cmd := exec.Command("kubectl", "exec",
+		"deployment/"+postgresOperandName, "-n", namespace, "-c", "postgresql",
 		"--", "psql", "-v", "ON_ERROR_STOP=1", "-U", "hyperfleet", "-d", "desire_store", "-Atc",
 		"SELECT pg_get_userbyid(nspowner), has_schema_privilege('desire_store_app', 'desire_store', 'USAGE'), "+
 			"has_database_privilege('desire_store_app', 'desire_store', 'CONNECT'), "+
@@ -83,46 +100,71 @@ GRANT USAGE, CREATE ON SCHEMA public TO hyperfleet_api;
 	output, err := utils.Run(cmd)
 	ExpectWithOffset(1, err).NotTo(HaveOccurred())
 	ExpectWithOffset(1, strings.TrimSpace(output)).To(Equal("desire_store_migrate|t|t|f|f|t|t"))
+}
 
-	connect := func(database string) (string, error) {
-		cmd := exec.Command("kubectl", "exec", "-i", "deployment/"+postgresOperandName, "-n", namespace, "-c", "postgresql",
+func verifyDesireStoreDefaultPrivileges() {
+	// Throws-away table proves ALTER DEFAULT PRIVILEGES: future tables grant DML to app.
+	runAs := func(user, password, sql string) (string, error) {
+		cmd := exec.Command("kubectl", "exec", "-i",
+			"deployment/"+postgresOperandName, "-n", namespace, "-c", "postgresql",
 			"--", "sh", "-s")
-		cmd.Stdin = strings.NewReader("PGPASSWORD=desire_store_app PGSSLMODE=require psql -h 127.0.0.1 " +
-			"-U desire_store_app -d " + database + " -Atc 'SELECT current_user'\n")
+		cmd.Stdin = strings.NewReader(
+			"PGPASSWORD=" + password + " PGSSLMODE=require psql -h 127.0.0.1 -U " + user +
+				" -d desire_store -v ON_ERROR_STOP=1 -Atc '" + sql + "'\n")
 		return utils.Run(cmd)
 	}
-	output, err = connect("desire_store")
+
+	_, err := runAs("desire_store_migrate", "desire_store_migrate",
+		"CREATE TABLE desire_store.e2e_priv_probe(id int)")
+	ExpectWithOffset(1, err).NotTo(HaveOccurred())
+
+	_, err = runAs("desire_store_migrate", "desire_store_migrate",
+		"INSERT INTO desire_store.e2e_priv_probe(id) VALUES (1)")
+	ExpectWithOffset(1, err).NotTo(HaveOccurred())
+
+	output, err := runAs("desire_store_app", "desire_store_app",
+		"SELECT * FROM desire_store.e2e_priv_probe")
+	ExpectWithOffset(1, err).NotTo(HaveOccurred())
+	ExpectWithOffset(1, strings.TrimSpace(output)).To(Equal("1"))
+
+	_, err = runAs("desire_store_app", "desire_store_app",
+		"INSERT INTO desire_store.e2e_priv_probe(id) VALUES (2)")
+	ExpectWithOffset(1, err).NotTo(HaveOccurred())
+
+	_, err = runAs("desire_store_app", "desire_store_app",
+		"UPDATE desire_store.e2e_priv_probe SET id = 3 WHERE id = 2")
+	ExpectWithOffset(1, err).NotTo(HaveOccurred())
+
+	_, err = runAs("desire_store_app", "desire_store_app",
+		"DELETE FROM desire_store.e2e_priv_probe WHERE id = 3")
+	ExpectWithOffset(1, err).NotTo(HaveOccurred())
+
+	output, err = runAs("desire_store_app", "desire_store_app",
+		"CREATE TABLE desire_store.e2e_priv_probe_denied(id int)")
+	ExpectWithOffset(1, err).To(HaveOccurred())
+	ExpectWithOffset(1, output).To(ContainSubstring("permission denied"))
+
+	_, err = runAs("desire_store_migrate", "desire_store_migrate",
+		"DROP TABLE desire_store.e2e_priv_probe")
+	ExpectWithOffset(1, err).NotTo(HaveOccurred())
+}
+
+func verifyDatabaseIsolation() {
+	tryLogin := func(database string) (string, error) {
+		cmd := exec.Command("kubectl", "exec", "-i",
+			"deployment/"+postgresOperandName, "-n", namespace, "-c", "postgresql",
+			"--", "sh", "-s")
+		cmd.Stdin = strings.NewReader(
+			"PGPASSWORD=desire_store_app PGSSLMODE=require psql -h 127.0.0.1 " +
+				"-U desire_store_app -d " + database + " -Atc 'SELECT current_user'\n")
+		return utils.Run(cmd)
+	}
+
+	output, err := tryLogin("desire_store")
 	ExpectWithOffset(1, err).NotTo(HaveOccurred())
 	ExpectWithOffset(1, strings.TrimSpace(output)).To(Equal("desire_store_app"))
 
-	// Verify ALTER DEFAULT PRIVILEGES grants DML on future tables.
-	psqlAs := func(user, password, sql string) (string, error) {
-		cmd := exec.Command("kubectl", "exec", "-i", "deployment/"+postgresOperandName, "-n", namespace, "-c", "postgresql",
-			"--", "sh", "-s")
-		cmd.Stdin = strings.NewReader("PGPASSWORD=" + password + " PGSSLMODE=require psql -h 127.0.0.1 -U " + user +
-			" -d desire_store -v ON_ERROR_STOP=1 -Atc '" + sql + "'\n")
-		return utils.Run(cmd)
-	}
-	_, err = psqlAs("desire_store_migrate", "desire_store_migrate", "CREATE TABLE desire_store.e2e_priv_probe(id int)")
-	ExpectWithOffset(1, err).NotTo(HaveOccurred())
-	_, err = psqlAs("desire_store_migrate", "desire_store_migrate", "INSERT INTO desire_store.e2e_priv_probe(id) VALUES (1)")
-	ExpectWithOffset(1, err).NotTo(HaveOccurred())
-	output, err = psqlAs("desire_store_app", "desire_store_app", "SELECT * FROM desire_store.e2e_priv_probe")
-	ExpectWithOffset(1, err).NotTo(HaveOccurred())
-	ExpectWithOffset(1, strings.TrimSpace(output)).To(Equal("1"))
-	_, err = psqlAs("desire_store_app", "desire_store_app", "INSERT INTO desire_store.e2e_priv_probe(id) VALUES (2)")
-	ExpectWithOffset(1, err).NotTo(HaveOccurred())
-	_, err = psqlAs("desire_store_app", "desire_store_app", "UPDATE desire_store.e2e_priv_probe SET id = 3 WHERE id = 2")
-	ExpectWithOffset(1, err).NotTo(HaveOccurred())
-	_, err = psqlAs("desire_store_app", "desire_store_app", "DELETE FROM desire_store.e2e_priv_probe WHERE id = 3")
-	ExpectWithOffset(1, err).NotTo(HaveOccurred())
-	output, err = psqlAs("desire_store_app", "desire_store_app", "CREATE TABLE desire_store.e2e_priv_probe_denied(id int)")
-	ExpectWithOffset(1, err).To(HaveOccurred())
-	ExpectWithOffset(1, output).To(ContainSubstring("permission denied"))
-	_, err = psqlAs("desire_store_migrate", "desire_store_migrate", "DROP TABLE desire_store.e2e_priv_probe")
-	ExpectWithOffset(1, err).NotTo(HaveOccurred())
-
-	output, err = connect("hyperfleet")
+	output, err = tryLogin("hyperfleet")
 	ExpectWithOffset(1, err).To(HaveOccurred())
 	ExpectWithOffset(1, output).To(ContainSubstring("permission denied for database"))
 }
