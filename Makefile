@@ -209,13 +209,13 @@ endif
 	@echo "Loading image into kind cluster $(LOCAL_KIND_CLUSTER)..."
 	@if [ "$(CONTAINER_TOOL)" = "podman" ]; then \
 		tmpdir=$$(mktemp -d); \
-		trap 'rm -rf $$tmpdir' EXIT; \
+		trap 'rm -rf -- "$$tmpdir"' EXIT; \
 		trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; \
-		archive=$$tmpdir/operator.tar; \
+		archive="$$tmpdir/operator.tar"; \
 		echo "Saving image with podman..."; \
-		podman save --format docker-archive -o $$archive $(LOCAL_IMG); \
+		podman save --format docker-archive -o "$$archive" $(LOCAL_IMG); \
 		echo "Loading archive into kind..."; \
-		$(KIND) load image-archive $$archive --name $(LOCAL_KIND_CLUSTER); \
+		$(KIND) load image-archive "$$archive" --name $(LOCAL_KIND_CLUSTER); \
 	else \
 		$(KIND) load docker-image $(LOCAL_IMG) --name $(LOCAL_KIND_CLUSTER); \
 	fi

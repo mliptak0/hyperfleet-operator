@@ -10,10 +10,13 @@
 \set app_password        'desire_store_app'
 
 -- -----------------------------------------------------------------------
--- 1. hyperfleet DB: revoke PUBLIC, grant API role
+-- 1. hyperfleet DB: revoke PUBLIC, grant API role (atomic — CREATE DATABASE cannot be in txn)
 -- -----------------------------------------------------------------------
-REVOKE CONNECT, TEMPORARY ON DATABASE hyperfleet FROM PUBLIC;
+\set ON_ERROR_STOP on
+BEGIN;
 GRANT  CONNECT, TEMPORARY ON DATABASE hyperfleet TO :"api_role";
+REVOKE CONNECT, TEMPORARY ON DATABASE hyperfleet FROM PUBLIC;
+COMMIT;
 
 -- -----------------------------------------------------------------------
 -- 2. Desire Store roles — least privilege, no superuser/bypass RLS

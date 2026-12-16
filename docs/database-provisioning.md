@@ -34,9 +34,12 @@ separately. Supply that role below so revoking PUBLIC access preserves API acces
 Canonical SQL: `hack/database/desire-store-provision.sql` (used by kind setup and tests).
 
 ```sql
+\set ON_ERROR_STOP on
 \prompt 'API role: ' api_role
-REVOKE CONNECT, TEMPORARY ON DATABASE hyperfleet FROM PUBLIC;
+BEGIN;
 GRANT CONNECT, TEMPORARY ON DATABASE hyperfleet TO :"api_role";
+REVOKE CONNECT, TEMPORARY ON DATABASE hyperfleet FROM PUBLIC;
+COMMIT;
 \prompt 'Migration password: ' migrate_password
 \prompt 'Runtime password: ' app_password
 CREATE ROLE desire_store_migrate LOGIN PASSWORD :'migrate_password'
